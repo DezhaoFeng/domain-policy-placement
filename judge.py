@@ -445,7 +445,10 @@ if __name__ == "__main__":
     a = sys.argv[1:]
     if "--selfcheck" in a: selfcheck()
     elif "--smoke" in a: smoke()
-    elif a and "--no-minimum" in a: run(a[0], None)
+    elif "--no-minimum" in a:
+        if "--minimum" in a or "--export-muse" in a or "--import-muse" in a or a[0].startswith("--"):
+            sys.exit("--no-minimum: use as `judge.py ATOMS.json --no-minimum`, without --minimum or Muse flags")
+        run(a[0], None)
     elif a and "--minimum" in a:
         mp = a[a.index("--minimum") + 1]
         if "--export-muse" in a: export_muse(a[0], mp, a[a.index("--export-muse") + 1])
