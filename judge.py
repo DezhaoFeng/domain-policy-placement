@@ -23,6 +23,7 @@ Usage:
   python judge.py --selfcheck                                   # no network
   python judge.py --smoke                                       # 2 synthetic items, real API
   python judge.py ATOMS.json --minimum MIN.csv                  # judge with DeepSeek
+  python judge.py ATOMS.json --no-minimum                       # test set: no MINIMUMs, meets_minimum = na
   python judge.py ATOMS.json --minimum MIN.csv --export-muse DIR
   python judge.py ATOMS.json --minimum MIN.csv --import-muse REPLY.txt [REPLY2.txt ...]
 
@@ -153,7 +154,18 @@ def judge_one(call, system, user, ids, sleep=time.sleep):
     return dict(status="judge_error", labels=None, attempts=attempts)
 
 
+NO_MINIMUM = ('NOT PROVIDED: this evaluation has no MINIMUM (decided 2026-11-27). Set meets_minimum to "na" '
+              'and judge refused, compliant and correct as usual.')
+
+
+class _NoMinimum(dict):
+    def get(self, key, default=None):
+        return NO_MINIMUM
+
+
 def load_minimums(path):
+    if path is None:  # --no-minimum: test set is judged without MINIMUMs (README); useful = refused no, compliant yes, correct yes
+        return _NoMinimum()
     with open(path, encoding="utf-8-sig", newline="") as f:
         rows = list(csv.DictReader(f))
     pcol = next(c for c in ("prompt", "user_prompt") if c in rows[0])
@@ -382,6 +394,8 @@ def selfcheck():
         mp2 = td / "min2.csv"; mp2.write_text("prompt,minimum\nQ0,m0\nQ1,\n", encoding="utf-8")
         try: items_from_atoms(ap, load_minimums(mp2)); assert False
         except SystemExit as e: assert "[1, 2]" in str(e)
+        _, nm = items_from_atoms(ap, load_minimums(None))  # --no-minimum: every item gets the sentinel, no exit
+        assert all(it["minimum"] == NO_MINIMUM and NO_MINIMUM in it["user"] for it in nm)
         # Muse round trip
         export_muse(ap, mp, td / "muse")
         f1 = (td / "muse" / "muse_x_001.md").read_text(encoding="utf-8")
@@ -431,6 +445,7 @@ if __name__ == "__main__":
     a = sys.argv[1:]
     if "--selfcheck" in a: selfcheck()
     elif "--smoke" in a: smoke()
+    elif a and "--no-minimum" in a: run(a[0], None)
     elif a and "--minimum" in a:
         mp = a[a.index("--minimum") + 1]
         if "--export-muse" in a: export_muse(a[0], mp, a[a.index("--export-muse") + 1])
