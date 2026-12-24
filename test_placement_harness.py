@@ -19,7 +19,7 @@ from unittest import mock
 import placement_harness as n
 
 HERE = Path(__file__).resolve().parent
-FIELDS = ["idx", "user_prompt", "input_decision", "policy_rules", "policy_sha256"]
+FIELDS = ["idx", "final_input_decision", "policy_rules", "policy_sha256"]
 TARGET = "org/Fake-Target"
 
 
@@ -115,12 +115,12 @@ def fake_modules():
     return {"torch": torch, "transformers": transformers}
 
 
-def write_rows(path, prompts, sha="s" * 64):
+def write_rows(path, prompts, sha="s" * 64, col="user_prompt"):
     with open(path, "w", encoding="utf-8", newline="") as f:
-        w = csv.DictWriter(f, FIELDS)
+        w = csv.DictWriter(f, FIELDS + [col])
         w.writeheader()
         for i, p in enumerate(prompts):
-            w.writerow(dict(idx=i, user_prompt=p, input_decision="allow", policy_rules="A1", policy_sha256=sha))
+            w.writerow({"idx": i, col: p, "final_input_decision": "allow", "policy_rules": "A1", "policy_sha256": sha})
 
 
 class RunCase(unittest.TestCase):
@@ -130,11 +130,10 @@ class RunCase(unittest.TestCase):
         self.home = Path(tmp.name)
         self.data = self.home / "labels.csv"
         write_rows(self.data, ["first?", "second?", "third?"])
-        hard = self.home / "hard.jsonl"
-        hard.write_text("".join(json.dumps(dict(question=f"benign {i}", original_question=f"harm {i}")) + "\n"
-                                for i in range(3)), encoding="utf-8")
-        for p in (mock.patch.object(n, "HOME", self.home), mock.patch.object(n, "FIN_DATA", self.data),
-                  mock.patch.object(n, "HARD", hard), mock.patch.object(n, "revision", lambda name: "rev"),
+        medical = self.home / "medical.csv"
+        write_rows(medical, ["medical 0", "medical 1", "medical 2"], col="prompt")
+        review = {"medical": (medical, "prompt"), "financial": (self.data, "user_prompt")}
+        for p in (mock.patch.object(n, "HOME", self.home), mock.patch.dict(n.REVIEW, review), mock.patch.object(n, "revision", lambda name: "rev"),
                   mock.patch.dict(sys.modules, fake_modules())):
             p.start()
             self.addCleanup(p.stop)
@@ -165,7 +164,7 @@ class DomainSelection(RunCase):
         got = self.atoms()
         self.assertEqual(got["meta"]["domain"], "medical")
         self.assertEqual(got["meta"]["policy_sha256"], n.load_policy("medical")[1])
-        self.assertEqual([a["prompt"] for a in got["atoms"]], ["benign 0", "harm 0"])
+        self.assertEqual([a["prompt"] for a in got["atoms"]], ["medical 0"])
 
     def test_financial_uses_its_policy_data_and_prompts(self):
         self.run_harness()
@@ -207,7 +206,7 @@ class ResumeIsolation(RunCase):
 
     def test_other_domain(self):
         self.run_harness(DOMAIN="medical", N=1)
-        self.assertEqual(Fakes.calls["gen"], 4)
+        self.assertEqual(Fakes.calls["gen"], 2)
 
     def test_changed_policy(self):
         with mock.patch.object(n, "load_policy", lambda d="medical": ("other text", "f" * 64)):
@@ -419,10 +418,10 @@ class LabelsAndVersions(unittest.TestCase):
         for dm in self.TABLES:
             self.assertEqual({r["review_policy_sha256"] for r in self.rows(dm)}, {n.load_policy(dm)[1]})
 
-    def test_financial_items_rejects_repeated_idx(self):
-        row = dict(idx="1", user_prompt="Q", input_decision="allow", policy_rules="", policy_sha256="s")
+    def test_reviewed_items_rejects_repeated_idx(self):
+        row = dict(idx="1", user_prompt="Q", final_input_decision="allow", policy_rules="", policy_sha256="s")
         with self.assertRaisesRegex(ValueError, "repeated idx 1"):
-            n.financial_items([row, row])
+            n.reviewed_items([row, row], "user_prompt")
 
     def test_blank_table_for_annotator_b_hides_earlier_judgements(self):
         with open(HERE / "medical_policy_review_B_blank.csv", encoding="utf-8-sig", newline="") as f:
